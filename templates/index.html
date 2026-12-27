@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Syllabus-to-Concept-Graph Engine</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --accent: #38bdf8; --text: #f1f5f9; --muted: #94a3b8; --high: #ef4444; --med: #f59e0b; --low: #22c55e; }
+    body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); max-width: 960px; margin: 0 auto; padding: 24px; }
+    h1 { margin-bottom: 4px; color: var(--accent); }
+    .subtitle { color: var(--muted); margin-bottom: 24px; }
+    .card { background: var(--card); padding: 20px; border-radius: 10px; margin-bottom: 18px; border: 1px solid #334155; }
+    textarea { width: 100%; height: 90px; background: #0f172a; color: var(--text); border: 1px solid #475569; border-radius: 6px; padding: 10px; box-sizing: border-box; margin-top: 6px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    button { background: var(--accent); color: #0f172a; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 700; cursor: pointer; margin-top: 12px; }
+    button.secondary { background: #334155; color: var(--text); margin-left: 8px; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .topic-item { border-left: 4px solid var(--accent); padding: 12px 16px; margin-bottom: 12px; background: #0f172a; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; }
+    .badge { padding: 3px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; margin-right: 8px; }
+    .HIGH { background: var(--high); color: #fff; }
+    .MEDIUM { background: var(--med); color: #000; }
+    .LOW { background: var(--low); color: #000; }
+    .mastered { color: var(--low); font-weight: 700; }
+    .locked { color: var(--muted); font-size: 13px; }
+    .quiz-q { margin-bottom: 16px; }
+    .quiz-q label { display: block; margin: 6px 0; cursor: pointer; }
+    #quizModal { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Syllabus-to-Concept-Graph Engine</h1>
+  <div class="subtitle">Upload or paste a syllabus + past exam papers to rank high-yield topics and gate progress behind diagnostics.</div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <label><strong>1. Syllabus (PDF or Text)</strong></label>
+        <input type="file" id="syllabusFile" accept=".pdf,.txt" style="margin-top:6px;display:block;">
+        <textarea id="syllabusText" placeholder="Or paste syllabus text here..."></textarea>
+      </div>
+      <div>
+        <label><strong>2. Past Question Papers (PDF or Text)</strong></label>
+        <input type="file" id="papersFile" accept=".pdf,.txt" style="margin-top:6px;display:block;">
+        <textarea id="papersText" placeholder="Or paste past exam questions here..."></textarea>
+      </div>
+    </div>
+    <button onclick="analyze()">Generate Priority Tree</button>
+    <button class="secondary" onclick="loadSample()">Load Sample DSA Data</button>
+  </div>
+
+  <div id="resultsSection" class="card" style="display:none;">
+    <h2>Weighted Priority Tree & Prerequisites</h2>
+    <p class="subtitle">Complete prerequisite diagnostics (score 2/3 or higher) to unlock dependent topics.</p>
+    <div id="topicList"></div>
+  </div>
+
+  <div id="quizModal" class="card">
+    <h2 id="quizTitle">Diagnostic Quiz</h2>
+    <div id="quizBody"></div>
+    <button onclick="submitQuiz()">Submit Diagnostic</button>
+    <button class="secondary" onclick="document.getElementById('quizModal').style.display='none'">Cancel</button>
+    <p id="quizFeedback" style="margin-top:12px;font-weight:700;"></p>
+  </div>
+
+  <script>
+    let currentTopics = [];
+    let mastered = new Set();
+    let activeTopic = null;
+
+    function loadSample() {
+      document.getElementById('syllabusText').value =
+        "Recursion, base case, call stack, Sorting, Binary Search, Merge Sort, Quick Sort, Trees, Binary Search Tree, Inorder Traversal, AVL, Hashing, Collision, Chaining, Dynamic Programming, Memoization, Knapsack.";
+      document.getElementById('papersText').value =
+        "Q1: Explain Dynamic Programming and memoization using the 0/1 Knapsack problem. " +
+        "Q2: Differentiate between tabulation and memoization in DP. " +
+        "Q3: Write a recursive function and trace the call stack and recurrence relation. " +
+        "Q4: Construct a Binary Search Tree (BST) and perform inorder traversal. " +
+        "Q5: Solve collision in a hash table using separate chaining. " +
+        "Q6: Compare time complexity of Merge Sort and Quick Sort.";
+    }
+
+    async function analyze() {
+      const fd = new FormData();
+      fd.append('syllabus_text', document.getElementById('syllabusText').value);
+      fd.append('papers_text', document.getElementById('papersText').value);
+      const sf = document.getElementById('syllabusFile').files[0];
+      const pf = document.getElementById('papersFile').files[0];
+      if (sf) fd.append('syllabus_file', sf);
+      if (pf) fd.append('papers_file', pf);
+
+      const res = await fetch('/analyze', { method: 'POST', body: fd });
+      const data = await res.json();
+      currentTopics = data.topics;
+      document.getElementById('resultsSection').style.display = 'block';
+      renderTopics();
+    }
+
+    function renderTopics() {
+      const container = document.getElementById('topicList');
+      container.innerHTML = '';
+
+      currentTopics.forEach(t => {
+        const missing = t.prerequisites.filter(p => !mastered.has(p));
+        const isUnlocked = missing.length === 0;
+        const isDone = mastered.has(t.topic);
+
+        const div = document.createElement('div');
+        div.className = 'topic-item';
+        div.innerHTML = `
+          <div>
+            <span class="badge ${t.priority}">${t.priority} (${t.weight_pct}%)</span>
+            <strong>${t.topic}</strong>
+            <div class="locked">
+              Past paper hits: ${t.paper_hits} | Prerequisites: ${t.prerequisites.length ? t.prerequisites.join(', ') : 'None'}
+              ${!isUnlocked ? `<br>🔒 Locked — master first: <strong>${missing.join(', ')}</strong>` : ''}
+            </div>
+          </div>
+          <div>
+            ${isDone
+              ? '<span class="mastered">✓ Mastered</span>'
+              : `<button ${!isUnlocked ? 'disabled' : ''} onclick="openQuiz('${t.topic}')">Start Diagnostic</button>`
+            }
+          </div>
+        `;
+        container.appendChild(div);
+      });
+    }
+
+    function openQuiz(topicName) {
+      activeTopic = currentTopics.find(t => t.topic === topicName);
+      document.getElementById('quizTitle').innerText = `Diagnostic Gate: ${topicName}`;
+      document.getElementById('quizFeedback').innerText = '';
+      const body = document.getElementById('quizBody');
+      body.innerHTML = activeTopic.questions.map((item, i) => `
+        <div class="quiz-q">
+          <div><strong>${i + 1}. ${item.q}</strong></div>
+          ${item.options.map((opt, j) => `
+            <label><input type="radio" name="q${i}" value="${j}"> ${opt}</label>
+          `).join('')}
+        </div>
+      `).join('');
+      document.getElementById('quizModal').style.display = 'block';
+    }
+
+    function submitQuiz() {
+      let score = 0;
+      activeTopic.questions.forEach((item, i) => {
+        const selected = document.querySelector(`input[name="q${i}"]:checked`);
+        if (selected && parseInt(selected.value) === item.answer) score++;
+      });
+
+      const fb = document.getElementById('quizFeedback');
+      if (score >= 2) {
+        mastered.add(activeTopic.topic);
+        fb.style.color = '#22c55e';
+        fb.innerText = `Passed (${score}/3)! "${activeTopic.topic}" mastered — dependent topics unlocked.`;
+        renderTopics();
+      } else {
+        fb.style.color = '#ef4444';
+        fb.innerText = `Score: ${score}/3. Not unlocked — review "${activeTopic.topic}" prerequisites and retry.`;
+      }
+    }
+  </script>
+</body>
+</html>
